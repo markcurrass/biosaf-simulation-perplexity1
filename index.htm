@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>BioSAF Interactive Simulation Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/3.9.1/chart.min.js"></script>
+  <style>
+    :root {
+      --bg: #071029;
+      --card: #0f1724;
+      --muted: #9aa6b2;
+      --accent: #06b6d4;
+      --green: #10b981;
+      --yellow: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Inter, ui-sans-serif, Arial, sans-serif;
+      background: linear-gradient(180deg, #031024, #071029);
+      color: #e6eef6;
+      margin: 0;
+      padding: 24px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+    .container { max-width: 1750px; margin: 0 auto; }
+    .card { background: var(--card); border-radius: 12px; padding: 20px; margin-bottom: 20px; border: 1px solid rgba(255,255,255,0.05); box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -1px rgba(0,0,0,0.06);}
+    .title { font-size: 1.5rem; font-weight: 600; margin-bottom: 8px; color: var(--accent); }
+    .subtitle { color: var(--muted); font-size: 0.95rem; margin-bottom: 18px; }
+    .row { display: flex; gap: 16px; flex-wrap: wrap; }
+    .metric-card { background: rgba(6, 182, 212, 0.06); padding: 16px; border-radius: 8px; border: 1px solid rgba(6, 182, 212, 0.2);}
+    .stat { font-size: 2rem; font-weight: 600; color: var(--accent); margin-top: 8px; }
+    .stat-label { font-size: 0.9rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+    .tab-bar { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tab-btn { background: rgba(6,182,212,0.12); border: none; color: var(--accent); padding: 12px 20px; border-radius: 8px 8px 0 0; font-size: 1rem; font-weight: 500; cursor: pointer; transition: background 0.2s;}
+    .tab-btn.active, .tab-btn:focus { background: var(--card); color: #fff; }
+    .section { margin-bottom: 28px;}
+    .label {font-size: 0.97rem;font-weight: 500; color: var(--muted);}
+    .input-row {display: flex; gap: 16px; align-items: center; margin-bottom: 12px;}
+    .warning { background: #f59e0b22; border: 1px solid #f59e0b88; color: #f59e0b; padding: 14px; margin-bottom: 20px; border-radius: 6px; }
+    .error { background: #ef444422; border: 1px solid #ef444488; color: #ef4444; padding: 14px; margin-bottom: 20px; border-radius: 6px;}
+    .success { background: #10b98122; border: 1px solid #10b98188; color: #10b981; padding: 14px; margin-bottom: 20px; border-radius: 6px; }
+    button { background: rgba(6, 182, 212, 0.1); border: 1px solid rgba(6, 182, 212, 0.3); color: var(--accent); padding: 10px 22px; border-radius: 8px; font-size: 1rem; font-weight: 500; user-select: none; transition: all 0.2s; margin-right: 8px; cursor: pointer;}
+    button:hover { background: rgba(6, 182, 212, 0.22); border-color: var(--accent); }
+    input[type=range] { width: 200px; }
+    select, input, textarea { border-radius: 5px; padding: 8px; border: 1px solid #343f4b; background: #091428; color: #e6eef6; font-size: 1rem;}
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    th,td { padding: 10px; text-align: left; border-bottom: 1px solid rgba(255,255,255,0.08);}
+    th { color: var(--accent); font-weight: 600; font-size: 0.97rem;}
+    td { color: #e6eef6; }
+    .action-btn {margin: 0 6px;}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div id="app"></div>
+  </div>
+  <script>
+    // All app logic and simulation modules will be here in the next blocks.
+    // == BioSAF Interactive Simulation Dashboard Core State and Data ==
+
+    // Main App State Model (config, simulation, scenario, export)
+    const state = {
+      currentTab: 'config', // config | simulation | economics | environmental | scenarios | advanced
+      tabs: [
+        {id:'config', label:'Plant Configuration'},
+        {id:'simulation', label:'Simulation Results'},
+        {id:'economics', label:'Economics'},
+        {id:'environmental', label:'Environmental'},
+        {id:'scenarios', label:'Scenarios'},
+        {id:'advanced', label:'Advanced Tools'}
+      ],
+      config: {
+        plantName: "BioSAF Modular Demo",
+        capacity: 10, // ML/year
+        feedstock: 'Cellulosic Biomass', // define types below
+        hydrogenSource: 'PEM Electrolysis', // choices below
+        moduleCount: 1,
+        ftTechnology: 'Fixed-bed Co/Al2O3', // or 'Slurry', 'Microchannel'
+        co2Source: 'Air Capture',
+        storageDays: 7,
+      },
+      simulation: null, // object once run
+      economics: null, // calc model
+      environment: null, // env model
+      scenarios: [],
+      activeScenario: null, // index
+      validationMessages: [],
+      // Data libraries:
+      feedstocks: [
+        {name:'Cellulosic Biomass', carbonPct:54, price:75, yield:63, co2Intensity:42},
+        {name:'Municipal Waste', carbonPct:38, price:45, yield:49, co2Intensity:58},
+        {name:'Agricultural Residue', carbonPct:46, price:30, yield:56, co2Intensity:39},
+        {name:'Energy Crops', carbonPct:68, price:57, yield:71, co2Intensity:22},
+        {name:'Algae', carbonPct:54, price:99, yield:82, co2Intensity:8}
+      ],
+      hydrogenOptions: [
+        {name:'PEM Electrolysis', efficiency:70, price:3.2, carbonIntensity:16},
+        {name:'SMR (NG)', efficiency:78, price:1.7, carbonIntensity:51},
+        {name:'Alkaline Electrolysis', efficiency:64, price:2.7, carbonIntensity:21},
+        {name:'Biomass Gasification', efficiency:62, price:2.8, carbonIntensity:12},
+      ],
+      ftTechs: [
+        {name:'Fixed-bed Co/Al2O3', sel:0.88, conv:0.68, capital:5.1},
+        {name:'Slurry Reactor', sel:0.81, conv:0.84, capital:5.6},
+        {name:'Microchannel', sel:0.91, conv:0.72, capital:6.2}
+      ],
+      co2Sources: [
+        {name:'Industrial Flue Gas', captureCost:38, carbonIntensity:-42},
+        {name:'Air Capture', captureCost:99, carbonIntensity:-89},
+        {name:'Fermentation Offgas', captureCost:65, carbonIntensity:-27}
+      ]
+    };
+
+    // == Calculation Utilities ==
+
+    // Finds library item by name
+    function libFind(lib, name){ return lib.find(i=>i.name===name) || lib[0]; }
+
+    // Core Simulation Model
+    function runSimulation(config) {
+      const feedstock = libFind(state.feedstocks, config.feedstock);
+      const h2src = libFind(state.hydrogenOptions, config.hydrogenSource);
+      const ftTech = libFind(state.ftTechs, config.ftTechnology);
+      const co2src = libFind(state.co2Sources, config.co2Source);
+
+      // Mass Balance Estimation
+      const annualFeedstockT = config.capacity * 1000 / feedstock.yield;
+      const syngasYieldT = annualFeedstockT * (feedstock.carbonPct/100) * 0.82;
+      const h2RequiredT = syngasYieldT * 0.21 * (1/h2src.efficiency) * 1.17;
+      const co2CapturedT = config.capacity * 1000 * (Math.abs(co2src.carbonIntensity)/100);
+      const FTProductT = syngasYieldT * ftTech.conv * ftTech.sel;
+      const SAFYieldT = FTProductT * 0.71;
+      const storageVol = SAFYieldT * (config.storageDays/365);
+
+      // Energy Balance
+      const feedstockEnergyGJ = annualFeedstockT*17.5;
+      const h2EnergyGJ = h2RequiredT*120;
+      const totalPowerMW = (feedstockEnergyGJ + h2EnergyGJ) / (365*24*3.6);
+      const effPct = (SAFYieldT*33.8) / (feedstockEnergyGJ + h2EnergyGJ) *100;
+
+      // Economics
+      const feedCost = annualFeedstockT * feedstock.price;
+      const h2Cost = h2RequiredT * h2src.price * 1000;
+      const co2Cost = co2CapturedT * co2src.captureCost;
+      const capitalEx = (ftTech.capital * config.moduleCount + 4.1) * 1e6;
+      const opex = (feedCost + h2Cost + co2Cost)*0.17 + SAFYieldT*41;
+      const ebitda = SAFYieldT*1290 - opex;
+      const payback = capitalEx/(ebitda > 0 ? ebitda : 1);
+
+      // Environmental Impact Estimation
+      const fossilCO2AversionT = SAFYieldT * (3.17 - 0.29);
+      const gwpSavings = fossilCO2AversionT*0.98 - (feedstock.co2Intensity+h2src.carbonIntensity)*config.capacity*7.5;
+      const netCO2 = fossilCO2AversionT - gwpSavings;
+
+      // Compose result model
+      return {
+        annualFeedstockT: annualFeedstockT.toFixed(1),
+        syngasYieldT: syngasYieldT.toFixed(1),
+        h2RequiredT: h2RequiredT.toFixed(1),
+        co2CapturedT: co2CapturedT.toFixed(1),
+        FTProductT: FTProductT.toFixed(1),
+        SAFYieldT: SAFYieldT.toFixed(1),
+        storageVol: storageVol.toFixed(1),
+        feedstockEnergyGJ: feedstockEnergyGJ.toFixed(1),
+        h2EnergyGJ: h2EnergyGJ.toFixed(1),
+        totalPowerMW: totalPowerMW.toFixed(2),
+        effPct: effPct.toFixed(2),
+        feedCost: feedCost.toFixed(0),
+        h2Cost: h2Cost.toFixed(0),
+        co2Cost: co2Cost.toFixed(0),
+        capitalEx: capitalEx.toFixed(0),
+        opex: opex.toFixed(0),
+        ebitda: ebitda.toFixed(0),
+        payback: payback.toFixed(2),
+        fossilCO2AversionT: fossilCO2AversionT.toFixed(0),
+        gwpSavings: gwpSavings.toFixed(0),
+        netCO2: netCO2.toFixed(0)
+      };
+    }
+
+    // == Scenario Model ==
+    function saveScenario(name){
+      state.scenarios.push({
+        name,
+        config: JSON.parse(JSON.stringify(state.config)),
+        simulation: state.simulation ? {...state.simulation} : null,
+        economics: state.economics ? {...state.economics} : null,
+        environment: state.environment ? {...state.environment} : null
+      });
+      renderApp();
+    }
+    function loadScenario(idx){
+      const scenario = state.scenarios[idx];
+      if(scenario){
+        state.config = {...scenario.config};
+        state.simulation = scenario.simulation ? {...scenario.simulation} : null;
+        state.economics = scenario.economics ? {...scenario.economics} : null;
+        state.environment = scenario.environment ? {...scenario.environment} : null;
+        state.activeScenario = idx;
+      }
+      renderApp();
+    }
+    function exportScenario(idx){
+      const scenario = idx != null ? state.scenarios[idx] : {config:state.config,simulation:state.simulation,economics:state.economics,environment:state.environment};
+      const blob = new Blob([JSON.stringify(scenario,null,2)], {type: "application/json"});
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `BioSAF-Scenario-${(scenario.name||'Current')}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+// == UI Rendering Core ==
+
+    function renderApp(){
+      const app = document.getElementById('app');
+      app.innerHTML = `
+        <div class="card">
+          <div class="title">BioSAF Interactive Simulation Dashboard</div>
+          <div class="subtitle">SCADA-Inspired Modular SAF Plant Simulation • Capacity: ${state.config.capacity} ML/y • Feedstock: ${state.config.feedstock} • Hydrogen: ${state.config.hydrogenSource}</div>
+          <div class="tab-bar">
+            ${state.tabs.map(tab=>`<button class="tab-btn${tab.id===state.currentTab?' active':''}" onclick="switchTab('${tab.id}')">${tab.label}</button>`).join('')}
+          </div>
+          ${state.validationMessages.length ? `<div class="warning">${state.validationMessages.join("<br>")}</div>` : ""}
+          <div id="tabContent"></div>
+        </div>
+      `;
+      renderTabContent();
+    }
+
+    window.switchTab = function(tab){
+      state.currentTab = tab;
+      state.validationMessages = [];
+      renderApp();
+    }
+
+    function renderTabContent(){
+      const tabContent = document.getElementById('tabContent');
+      if(!tabContent) return;
+      switch(state.currentTab){
+        case 'config': tabContent.innerHTML = renderConfigTab(); break;
+        case 'simulation': tabContent.innerHTML = renderSimulationTab(); break;
+        case 'economics': tabContent.innerHTML = renderEconomicsTab(); break;
+        case 'environmental': tabContent.innerHTML = renderEnvironmentalTab(); break;
+        case 'scenarios': tabContent.innerHTML = renderScenariosTab(); break;
+        case 'advanced': tabContent.innerHTML = renderAdvancedTab(); break;
+        default: tabContent.innerHTML = `<div>Unknown tab.</div>`;
+      }
+    }
+
+    function renderConfigTab(){
+      return `
+        <div class="section">
+          <div class="subtitle">Configure Plant: Select core parameters below and run the simulation.</div>
+          <form id="configForm">
+            <div class="input-row">
+              <label class="label">Plant Name</label>
+              <input type="text" name="plantName" value="${state.config.plantName}" />
+            </div>
+            <div class="input-row">
+              <label class="label">Annual Capacity (ML/y)</label>
+              <input type="number" name="capacity" min="1" max="100" value="${state.config.capacity}" />
+            </div>
+            <div class="input-row">
+              <label class="label">Feedstock</label>
+              <select name="feedstock">${state.feedstocks.map(f=>`<option${f.name===state.config.feedstock?' selected':''}>${f.name}</option>`).join('')}</select>
+            </div>
+            <div class="input-row">
+              <label class="label">Hydrogen Source</label>
+              <select name="hydrogenSource">${state.hydrogenOptions.map(h=>`<option${h.name===state.config.hydrogenSource?' selected':''}>${h.name}</option>`).join('')}</select>
+            </div>
+            <div class="input-row">
+              <label class="label">FT Technology</label>
+              <select name="ftTechnology">${state.ftTechs.map(f=>`<option${f.name===state.config.ftTechnology?' selected':''}>${f.name}</option>`).join('')}</select>
+            </div>
+            <div class="input-row">
+              <label class="label">CO₂ Source</label>
+              <select name="co2Source">${state.co2Sources.map(c=>`<option${c.name===state.config.co2Source?' selected':''}>${c.name}</option>`).join('')}</select>
+            </div>
+            <div class="input-row">
+              <label class="label">Storage Days</label>
+              <input type="number" name="storageDays" min="1" max="60" value="${state.config.storageDays}" />
+            </div>
+            <div class="input-row">
+              <label class="label">Module Count</label>
+              <input type="number" name="moduleCount" min="1" max="9" value="${state.config.moduleCount}" />
+            </div>
+            <div class="input-row">
+              <button type="button" onclick="runSim()">Run Simulation</button>
+              <button type="button" onclick="resetConfig()">Reset</button>
+            </div>
+          </form>
+        </div>
+      `;
+    }
+
+    window.runSim = function(){
+      // Update config from form first
+      const f = document.getElementById('configForm');
+      const fd = new FormData(f);
+      for (let key of fd.keys()){
+        state.config[key] = fd.get(key);
+        if(['capacity','storageDays','moduleCount'].includes(key)) state.config[key]=parseFloat(fd.get(key));
+      }
+      state.simulation = runSimulation(state.config);
+      state.economics = {...state.simulation}; // for expansion
+      state.environment = {...state.simulation}; // for expansion
+      state.validationMessages = [];
+      state.currentTab = "simulation";
+      renderApp();
+    }
+
+    window.resetConfig = function(){
+      state.config = {
+        plantName: "BioSAF Modular Demo",
+        capacity: 10,
+        feedstock: 'Cellulosic Biomass',
+        hydrogenSource: 'PEM Electrolysis',
+        moduleCount: 1,
+        ftTechnology: 'Fixed-bed Co/Al2O3',
+        co2Source: 'Air Capture',
+        storageDays: 7,
+      };
+      state.simulation = null;
+      state.economics = null;
+      state.environment = null;
+      state.validationMessages = [];
+      renderApp();
+    }
+    function renderSimulationTab(){
+      if(!state.simulation) return `<div class="section"><div class="warning">No simulation performed yet. Please configure parameters and run simulation.</div></div>`;
+      let s = state.simulation;
+      return `
+        <div class="section">
+          <div class="title">Simulation Results: ${state.config.plantName}</div>
+          <div class="subtitle">Output and process data for configured scenario.</div>
+          <table>
+            <tr><th>Feedstock Required / yr</th><td>${s.annualFeedstockT} tonnes</td><th>SAF Yield</th><td>${s.SAFYieldT} tonnes/yr</td></tr>
+            <tr><th>Hydrogen Required</th><td>${s.h2RequiredT} tonnes/yr</td><th>CO₂ Captured</th><td>${s.co2CapturedT} tonnes/yr</td></tr>
+            <tr><th>Storage Inventory</th><td>${s.storageVol} tonnes</td><th>FT Product Output</th><td>${s.FTProductT} tonnes/yr</td></tr>
+            <tr><th>Total Plant Power</th><td>${s.totalPowerMW} MW</td><th>Plant Efficiency</th><td>${s.effPct}%</td></tr>
+          </table>
+          <div class="card" style="margin-top:20px;">
+            <canvas id="yieldChart"></canvas>
+          </div>
+        </div>
+        <script>
+          setTimeout(function(){
+            const ctx = document.getElementById('yieldChart');
+            if(ctx){
+              new Chart(ctx, {
+                type: 'bar',
+                data: { labels: ['Feedstock','SAF Yield','Hydrogen','CO₂','Product'],
+                  datasets: [{label:'Annual Mass (tonnes)', backgroundColor:['#06b6d4','#10b981','#f59e0b','#ef4444','#9aa6b2'],
+                    data:[${s.annualFeedstockT},${s.SAFYieldT},${s.h2RequiredT},${s.co2CapturedT},${s.FTProductT}]}]
+                },
+                options: {responsive:true, plugins:{legend:{display:false},}, scales:{y:{beginAtZero:true}}}
+              });
+            }
+          },150);
+        </script>
+      `;
+    }
+
+    function renderEconomicsTab(){
+      if(!state.simulation) return `<div class="section"><div class="warning">No simulation performed yet. Please configure and run simulation.</div></div>`;
+      let s = state.simulation;
+      return `
+        <div class="section">
+          <div class="title">Economics Model</div>
+          <table>
+            <tr><th>Feedstock Cost</th><td>£${parseInt(s.feedCost).toLocaleString()}</td><th>Hydrogen Cost</th><td>£${parseInt(s.h2Cost).toLocaleString()}</td></tr>
+            <tr><th>CO₂ Capture Cost</th><td>£${parseInt(s.co2Cost).toLocaleString()}</td><th>OPEX</th><td>£${parseInt(s.opex).toLocaleString()}</td></tr>
+            <tr><th>CAPEX</th><td>£${parseInt(s.capitalEx).toLocaleString()}</td><th>EBITDA</th><td>£${parseInt(s.ebitda).toLocaleString()}</td></tr>
+            <tr><th>Payback (yrs)</th><td>${s.payback}</td></tr>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderEnvironmentalTab(){
+      if(!state.simulation) return `<div class="section"><div class="warning">No simulation run yet. Please configure and run simulation.</div></div>`;
+      let s = state.simulation;
+      return `
+        <div class="section">
+          <div class="title">Environmental Impact</div>
+          <table>
+            <tr><th>Fossil CO₂ Aversion</th><td>${s.fossilCO2AversionT} tonnes/yr</td></tr>
+            <tr><th>GWP Savings</th><td>${s.gwpSavings} tCO₂-eq/yr</td></tr>
+            <tr><th>Net CO₂ Impact</th><td>${s.netCO2} tCO₂-eq/yr</td></tr>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderScenariosTab(){
+      let html = `<div class="section">
+        <div class="title">Scenario Manager</div>
+        <button onclick="saveScenarioPrompt()">Save Current as Scenario</button>
+        <button onclick="exportScenario(null)">Export Current</button>
+        <hr>`;
+      if(state.scenarios.length===0){
+        html += `<div>No scenarios saved yet.</div>`;
+      } else {
+        html += `<table>
+          <tr><th>Name</th><th>Load</th><th>Export</th></tr>
+          ${state.scenarios.map((sc,i)=>`<tr>
+            <td>${sc.name||('Scenario '+(i+1))}</td>
+            <td><button onclick="loadScenario(${i})">Load</button></td>
+            <td><button onclick="exportScenario(${i})">Export</button></td>
+          </tr>`).join('')}
+        </table>`;
+      }
+      html += `</div>`;
+      return html;
+    }
+    window.saveScenarioPrompt = function(){
+      const name = prompt("Enter scenario name:");
+      if(name) saveScenario(name);
+    }
+
+    function renderAdvancedTab(){
+      return `<div class="section"><div class="title">Advanced Tools (Coming Soon)</div>
+      <div class="subtitle">Additional calculators, graphing, and custom reporting coming in future versions.</div></div>`;
+    }
+
+    // -- Initial App Render --
+    renderApp();
+  </script>
+</body>
+</html>
+
